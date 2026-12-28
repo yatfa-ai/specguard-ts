@@ -146,6 +146,20 @@ export function ingestUrl(env: Pick<RunnerEnv, "endpoint" | "repositoryId">): st
 }
 
 /**
+ * THE coverage URL — `ingestUrl`'s sibling for `specguard-coverage`. No
+ * repository id: `<endpoint>/api/v1/coverage` (an `sgk_` key). With one:
+ * `<endpoint>/api/v1/repositories/<id>/coverage` (the only path an `sga_`
+ * agent key is accepted on). `null` for an invalid id, exactly as `ingestUrl`.
+ */
+export function coverageUrl(env: Pick<RunnerEnv, "endpoint" | "repositoryId">): string | null {
+  const base = (env.endpoint ?? "").replace(/\/+$/, "");
+  const id = env.repositoryId ?? null;
+  if (id === null) return `${base}/api/v1/coverage`;
+  if (!isValidRepositoryId(id)) return null;
+  return `${base}/api/v1/repositories/${id}/coverage`;
+}
+
+/**
  * Compose the delivery-failure diagnostic: `HTTP <status>` · advice · detail,
  * absent clauses dropped (Ruby's `[...].compact.join(" — ")`).
  *
@@ -412,26 +426,62 @@ export async function deliverRawLine(
   env: RunnerEnv,
   deps: RawDeliveryDeps = {},
 ): Promise<RawDeliveryResult> {
+  const raw = await postRaw(line, ingestUrl(env), env, deps);
+  if (raw.outcome !== "accepted") return raw;
+  return { outcome: "accepted", status: raw.status, testRunId: testRunIdOf(raw.bodyText) };
+}
+
+export type CoverageDeliveryResult =
+  /** A 2xx. `stored` is the 202 body's parsed JSON object when it was one, else `null`. */
+  | { outcome: "accepted"; status: number; stored: Record<string, unknown> | null }
+  | Extract<RawDeliveryResult, { outcome: "http-error" | "network-error" }>;
+
+/**
+ * Deliver ONE coverage report body to `coverageUrl(env)` — the same request
+ * `deliverRawLine` makes (headers, gzip threshold, timeout), at the coverage
+ * route. Never throws, never writes a fallback file: the report is forwarded
+ * from a file the caller still holds.
+ */
+export async function deliverCoverage(
+  json: string,
+  env: RunnerEnv,
+  deps: RawDeliveryDeps = {},
+): Promise<CoverageDeliveryResult> {
+  const raw = await postRaw(json, coverageUrl(env), env, deps);
+  if (raw.outcome !== "accepted") return raw;
+  return { outcome: "accepted", status: raw.status, stored: parsedObject(raw.bodyText) };
+}
+
+type PostedRaw =
+  | { outcome: "accepted"; status: number; bodyText: string }
+  | Extract<RawDeliveryResult, { outcome: "http-error" | "network-error" }>;
+
+/**
+ * The one raw-body POST both `deliverRawLine` and `deliverCoverage` ride, so
+ * the two routes cannot drift. `url` is the caller's builder answer: `null`
+ * means the repository id was unusable.
+ */
+async function postRaw(
+  text: string,
+  url: string | null,
+  env: RunnerEnv,
+  deps: RawDeliveryDeps,
+): Promise<PostedRaw> {
   if (env.endpoint === null || env.apiKey === null) {
     // Callers check before invoking; this guard keeps the never-throw
     // contract honest for a direct call rather than building a "Bearer null"
     // request against an "undefined" URL.
     return { outcome: "network-error", detail: "no endpoint or API key configured" };
   }
-  const url = ingestUrl(env);
   if (url === null) {
     return { outcome: "network-error", detail: repositoryIdProblem(env) ?? "invalid repository id" };
   }
 
   try {
-    const res = await postJson(line, url, env, deps.fetchImpl ?? fetch);
+    const res = await postJson(text, url, env, deps.fetchImpl ?? fetch);
 
     if (res.ok) {
-      return {
-        outcome: "accepted",
-        status: res.status,
-        testRunId: await successTestRunId(res),
-      };
+      return { outcome: "accepted", status: res.status, bodyText: await readBodyText(res) };
     }
 
     // ONE read of the body: `res.text()` can only be consumed once, so the
@@ -454,18 +504,30 @@ export async function deliverRawLine(
   }
 }
 
-/** The 202 body's `test_run_id`, or null when the body said nothing usable. */
-async function successTestRunId(res: Response): Promise<string | null> {
+async function readBodyText(res: Response): Promise<string> {
   try {
-    const body: unknown = JSON.parse(await res.text());
+    return await res.text();
+  } catch {
+    return "";
+  }
+}
+
+function parsedObject(bodyText: string): Record<string, unknown> | null {
+  try {
+    const body: unknown = JSON.parse(bodyText);
     if (body !== null && typeof body === "object" && !Array.isArray(body)) {
-      const id = (body as { test_run_id?: unknown }).test_run_id;
-      return typeof id === "string" && id !== "" ? id : null;
+      return body as Record<string, unknown>;
     }
     return null;
   } catch {
     return null;
   }
+}
+
+/** The 202 body's `test_run_id`, or null when the body said nothing usable. */
+function testRunIdOf(bodyText: string): string | null {
+  const id = parsedObject(bodyText)?.test_run_id;
+  return typeof id === "string" && id !== "" ? id : null;
 }
 
 function errorMessage(err: unknown): string {

@@ -16,7 +16,7 @@
   "engines": {
     "node": ">=20"
   },
-  "//": "Slices 1-7 ship the runner-agnostic core, the node:test adapter (`./node-test`), the lint command, the Vitest adapter (`./vitest`), the `specguard-ingest` replay bin, and the Jest adapter (`./jest`). Nothing is declared here that does not exist. The package is SCOPED but public: npm defaults a scoped publish to `restricted`, so `publishConfig.access` below is what keeps `npm publish` from quietly producing a private package. The repository is still named `specguard-ts` — the bare `specguard` was already taken on npm by an unrelated author, so the scope is what drops the suffix from the installed name. The wire `User-Agent` deliberately stays `specguard-ts/<version>`: it is the diagnostic identity already flowing from CI into the platform, and renaming it would fragment that history for no functional gain.",
+  "//": "Slices 1-7 ship the runner-agnostic core, the node:test adapter (`./node-test`), the lint command, the Vitest adapter (`./vitest`), the `specguard-ingest` replay bin, the Jest adapter (`./jest`), and the `specguard-coverage` bin that forwards a CI-produced Istanbul report. Nothing is declared here that does not exist. The package is SCOPED but public: npm defaults a scoped publish to `restricted`, so `publishConfig.access` below is what keeps `npm publish` from quietly producing a private package. The repository is still named `specguard-ts` — the bare `specguard` was already taken on npm by an unrelated author, so the scope is what drops the suffix from the installed name. The wire `User-Agent` deliberately stays `specguard-ts/<version>`: it is the diagnostic identity already flowing from CI into the platform, and renaming it would fragment that history for no functional gain.",
   "publishConfig": {
     "access": "public"
   },
@@ -41,7 +41,8 @@
   },
   "bin": {
     "specguard": "./dist/cli.js",
-    "specguard-ingest": "./dist/ingest-cli.js"
+    "specguard-ingest": "./dist/ingest-cli.js",
+    "specguard-coverage": "./dist/coverage-cli.js"
   },
   "files": [
     "dist"

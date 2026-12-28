@@ -12,8 +12,8 @@ client: same environment variables, same wire contract — a team running both l
 deployment configures them identically, and the two clients are distinguishable on the platform only by
 `User-Agent` (`specguard-ts/<version>`).
 
-**This slice ships the node:test, Vitest, and Jest reporters, the `specguard lint` command, and the `specguard-ingest` replay
-command.** The reporter carries `@intent:` annotations on the telemetry path: an annotation the
+**This slice ships the node:test, Vitest, and Jest reporters, the `specguard lint` command, the `specguard-ingest` replay
+command, and the `specguard-coverage` forwarding command.** The reporter carries `@intent:` annotations on the telemetry path: an annotation the
 `validate-intent` binary ratified and that is attributed to a test ships as `status: "annotated"`
 with the finding's intent object verbatim. A run with zero annotations remains valid by
 construction and is still the platform's primary path.
@@ -24,8 +24,9 @@ construction and is still the platform's primary path.
 
 Implemented and tested in this repository: a runner-agnostic core (envelope construction, per-example row
 shape, stable id composition, transport with the never-fail guarantee), the `node:test` adapter, the
-Vitest adapter, the Jest adapter, the `specguard lint` command, and the `specguard-ingest` replay bin with
-the two-file sink split (the local development record and the replay queue), all built on that core.
+Vitest adapter, the Jest adapter, the `specguard lint` command, the `specguard-ingest` replay bin with
+the two-file sink split (the local development record and the replay queue), and the `specguard-coverage` bin that forwards a CI-produced
+Istanbul report, all built on that core.
 Published to npm as `@yatfa/specguard`.
 
 The wire format below is read from SpecGuard's own `Ingest::Payload` validator and is authoritative.
@@ -538,6 +539,40 @@ shout, never what to say. With `--list` the only reachable codes are `0` (listed
 unreadable file): listing delivers nothing, so it can never carry a verdict about a run. With
 `--drain`, a rewrite that could not complete is a `2` as well — the file is left as it was. The command
 **never throws** — a load failure or an internal error is a `2` with one stderr line, not a stack trace.
+
+## Forwarding a coverage report — `specguard-coverage`
+
+If your CI already produces coverage, `specguard-coverage` forwards it to SpecGuard so the platform can show line
+and branch coverage beside the run it already holds. **This package produces and instruments no coverage** — your
+coverage tool writes the file, and this command only translates and sends it. Nothing is sent unless you run it,
+and the reporters never call it.
+
+```sh
+specguard-coverage                              # coverage/coverage-final.json
+specguard-coverage path/to/coverage-final.json  # one file per invocation
+```
+
+**What is accepted.** An Istanbul `coverage-final.json`: what nyc writes, what c8 writes with
+`--reporter=json`, and what Vitest and Jest write with `coverage.reporter: ["json"]`. Statements are sent as
+per-line hit counts (a line with no statement is `null`; a line with several takes the highest count) and each
+branch arm as one branch hit count. Paths are made relative to the repository root — the same root the reporters
+use — and a file outside it is skipped and counted on stderr, never sent. SimpleCov's `coverage.json`, LCOV and
+Cobertura are refused by name rather than guessed at.
+
+**Run it after the run was ingested.** A coverage report attaches to a run SpecGuard already holds for the same
+commit (and `SPECGUARD_RUN_ID`, when your CI provider names one); the platform never creates a run for it, and
+answers 404 when it finds none. It reads the same `SPECGUARD_ENDPOINT`, `SPECGUARD_API_KEY`,
+`SPECGUARD_REPOSITORY_ID` (for an `sga_` agent key) and commit as the reporters.
+
+**Exit codes**, the same contract as `specguard-ingest`:
+
+| Code | Meaning |
+|---|---|
+| `0` | the platform accepted the report (HTTP 202) |
+| `1` | the platform refused the report's content (HTTP 400); its reasons are printed |
+| `2` | this tool could not do its job: bad usage, no endpoint, API key or commit, a file that is unreadable or not an Istanbul coverage map, or a delivery that got no verdict on the content (401, 404, 429, 5xx, no connection) |
+
+---
 
 ## The Vitest reporter
 

@@ -6,7 +6,7 @@ import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { deliver, deliverRawLine, describeHttpFailure, GZIP_THRESHOLD_BYTES, refusalReasons, version } from "../src/core/transport.js";
+import { coverageUrl, deliver, deliverCoverage, deliverRawLine, describeHttpFailure, GZIP_THRESHOLD_BYTES, refusalReasons, version } from "../src/core/transport.js";
 import type { RunnerEnv } from "../src/core/env.js";
 import type { Envelope } from "../src/core/types.js";
 import type { SpecRow } from "../src/core/types.js";
@@ -808,4 +808,45 @@ test("SPGD-1596: describeHttpFailure's optional 4th parameter swaps only the 404
   );
   assert.equal(describeHttpFailure(404, "", null), "HTTP 404 — no ingest endpoint at that URL — check SPECGUARD_ENDPOINT");
   assert.equal(describeHttpFailure(403, "", null, true), "HTTP 403 — this API key may not write to that repository");
+});
+
+// ---------------------------------------------------------------------------
+// `specguard-coverage`'s seams: the coverage URL builder and raw delivery.
+
+test("coverageUrl: bare /api/v1/coverage, or the repository-scoped route; null for an unusable id", () => {
+  assert.equal(coverageUrl({ endpoint: "https://sg.example.com/", repositoryId: null }), "https://sg.example.com/api/v1/coverage");
+  assert.equal(
+    coverageUrl({ endpoint: "https://sg.example.com", repositoryId: "Ab-9_z" }),
+    "https://sg.example.com/api/v1/repositories/Ab-9_z/coverage",
+  );
+  for (const bad of ["../x", "4/2", "42?x", "4.2", "4#2", "a b"]) {
+    assert.equal(coverageUrl({ endpoint: "https://sg.example.com", repositoryId: bad }), null, bad);
+  }
+});
+
+test("deliverCoverage posts to the coverage route and hands back the parsed 202 body", async () => {
+  const r = recordingFetch(202, '{"files":2,"test_run_id":"7"}');
+  const out = await deliverCoverage('{"coverage":{}}', env({ endpoint: "https://sg.example.com", repositoryId: "42" }), {
+    fetchImpl: r.fetchImpl,
+  });
+  assert.deepEqual(r.urls, ["https://sg.example.com/api/v1/repositories/42/coverage"]);
+  assert.deepEqual(out, { outcome: "accepted", status: 202, stored: { files: 2, test_run_id: "7" } });
+});
+
+test("deliverCoverage never throws: an unreadable 202 body, a refusal, a bad id and a dead socket are all results", async () => {
+  const unreadable = await deliverCoverage("{}", env(), { fetchImpl: recordingFetch(202, "nope").fetchImpl });
+  assert.deepEqual(unreadable, { outcome: "accepted", status: 202, stored: null });
+
+  const refused = await deliverCoverage("{}", env(), {
+    fetchImpl: recordingFetch(400, '{"details":["a","b"]}').fetchImpl,
+  });
+  assert.deepEqual(refused, { outcome: "http-error", status: 400, detail: '{"details":["a","b"]}', reasons: ["a", "b"] });
+
+  const r = recordingFetch();
+  const bad = await deliverCoverage("{}", env({ repositoryId: "../x" }), { fetchImpl: r.fetchImpl });
+  assert.equal(bad.outcome, "network-error");
+  assert.equal(r.urls.length, 0);
+
+  const dead = await deliverCoverage("{}", env());
+  assert.equal(dead.outcome, "network-error");
 });
