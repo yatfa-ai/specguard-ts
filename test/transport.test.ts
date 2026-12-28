@@ -6,7 +6,7 @@ import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { coverageUrl, deliver, deliverCoverage, deliverRawLine, describeHttpFailure, GZIP_THRESHOLD_BYTES, refusalReasons, version } from "../src/core/transport.js";
+import { coverageUrl, deliver, deliverCoverage, deliverRawLine, describeHttpFailure, GZIP_THRESHOLD_BYTES, ingestUrl, refusalReasons, repositoryIdProblem, version } from "../src/core/transport.js";
 import type { RunnerEnv } from "../src/core/env.js";
 import type { Envelope } from "../src/core/types.js";
 import type { SpecRow } from "../src/core/types.js";
@@ -749,7 +749,7 @@ test("SPGD-1596: deliverRawLine requests the repository-scoped URL when a reposi
 });
 
 test("SPGD-1596: an invalid repository id never reaches fetch and never throws", async () => {
-  for (const bad of ["../x", "4/2", "42?x", "4.2", "4#2", "a b"]) {
+  for (const bad of ["../x", "4/2/3", "acme/", "/name", "acme/..", "acme/.", "42?x", "4.2", "4#2", "a b", "acme//x", "acme%2Fx", "acme/a b", "acme/x?y"]) {
     const r = recordingFetch();
     const s = sink();
     const out = await deliver(envelope(), env({ repositoryId: bad }), {
@@ -775,6 +775,36 @@ test("SPGD-1602: repository ids with letters, uppercase, digits, hyphen and unde
     assert.equal(out.outcome, "accepted", id);
     assert.deepEqual(r.urls, [`https://sg.example.com/api/v1/repositories/${id}/ingest`], id);
   }
+});
+
+test("SPGD-2182: an owner/name repository id reaches the URL with the slash encoded as %2F", async () => {
+  for (const [id, segment] of [["acme/billing", "acme%2Fbilling"], ["acme/foo.js", "acme%2Ffoo.js"], ["a-b_c/d.e-f", "a-b_c%2Fd.e-f"]] as const) {
+    const r = recordingFetch();
+    const out = await deliverRawLine("{}", env({ endpoint: "https://sg.example.com", repositoryId: id }), {
+      fetchImpl: r.fetchImpl,
+    });
+    assert.equal(out.outcome, "accepted", id);
+    assert.deepEqual(r.urls, [`https://sg.example.com/api/v1/repositories/${segment}/ingest`], id);
+    assert.equal(
+      ingestUrl({ endpoint: "https://sg.example.com", repositoryId: id }),
+      `https://sg.example.com/api/v1/repositories/${segment}/ingest`,
+    );
+    assert.equal(
+      coverageUrl({ endpoint: "https://sg.example.com", repositoryId: id }),
+      `https://sg.example.com/api/v1/repositories/${segment}/coverage`,
+    );
+  }
+  assert.equal(ingestUrl({ endpoint: "https://sg.example.com", repositoryId: "42" }), "https://sg.example.com/api/v1/repositories/42/ingest");
+  assert.equal(ingestUrl({ endpoint: "https://sg.example.com", repositoryId: "Ab-9_z" }), "https://sg.example.com/api/v1/repositories/Ab-9_z/ingest");
+});
+
+test("SPGD-2182: repositoryIdProblem names both accepted forms in one shared sentence", () => {
+  assert.equal(repositoryIdProblem({ repositoryId: "acme/billing" }), null);
+  assert.equal(repositoryIdProblem({ repositoryId: "42" }), null);
+  assert.equal(
+    repositoryIdProblem({ repositoryId: "../x" }),
+    'SPECGUARD_REPOSITORY_ID must be a numeric repository id or owner/name, using only letters, digits, "-", "_" and "." (got "../x")',
+  );
 });
 
 test("SPGD-1596: a 404 names the repository id only when one was sent", async () => {
@@ -819,7 +849,7 @@ test("coverageUrl: bare /api/v1/coverage, or the repository-scoped route; null f
     coverageUrl({ endpoint: "https://sg.example.com", repositoryId: "Ab-9_z" }),
     "https://sg.example.com/api/v1/repositories/Ab-9_z/coverage",
   );
-  for (const bad of ["../x", "4/2", "42?x", "4.2", "4#2", "a b"]) {
+  for (const bad of ["../x", "4/2/3", "acme/", "/name", "acme/..", "42?x", "4.2", "4#2", "a b", "acme//x", "acme%2Fx"]) {
     assert.equal(coverageUrl({ endpoint: "https://sg.example.com", repositoryId: bad }), null, bad);
   }
 });

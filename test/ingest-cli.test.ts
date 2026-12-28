@@ -172,6 +172,7 @@ test("SPGD-1596: an invalid SPECGUARD_REPOSITORY_ID exits 2 once, before any lin
     const bad = await runCli([file], cap.url, { SPECGUARD_REPOSITORY_ID: "../x" });
     assert.equal(bad.code, 2);
     assert.equal(bad.stderr.match(/SPECGUARD_REPOSITORY_ID/g)?.length, 1, bad.stderr);
+    assert.match(bad.stderr, /must be a numeric repository id or owner\/name/);
     assert.equal(cap.bodies.length, 0);
   } finally {
     rm(file);
@@ -194,6 +195,27 @@ test("SPGD-1596: specguard-ingest delivers to the repository-scoped path when SP
     const ok = await runCli([file], url, { SPECGUARD_REPOSITORY_ID: "42" });
     assert.equal(ok.code, 0, ok.stderr);
     assert.deepEqual(paths, ["/api/v1/repositories/42/ingest"]);
+  } finally {
+    rm(file);
+    server.close();
+  }
+});
+
+test("SPGD-2182: specguard-ingest delivers to the URL-encoded path when SPECGUARD_REPOSITORY_ID is owner/name", async () => {
+  const paths: string[] = [];
+  const server = http.createServer((req, res) => {
+    paths.push(req.url ?? "");
+    req.resume();
+    req.on("end", () => { res.statusCode = 202; res.end('{"test_run_id":"tr_1"}'); });
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const file = tmpFile("q.jsonl", `${runLine("1")}\n`);
+  try {
+    const ok = await runCli([file], url, { SPECGUARD_REPOSITORY_ID: "acme/billing" });
+    assert.equal(ok.code, 0, ok.stderr);
+    assert.deepEqual(paths, ["/api/v1/repositories/acme%2Fbilling/ingest"]);
   } finally {
     rm(file);
     server.close();
