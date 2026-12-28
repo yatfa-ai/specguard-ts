@@ -3,6 +3,36 @@
 > The TypeScript client for [SpecGuard](https://github.com/yatfa-ai/specguard): `node:test`, Vitest, and Jest
 > reporters that ship test-run telemetry.
 
+## Setup
+
+Install the package, then set two variables and one key:
+
+```bash
+npm install --save-dev @yatfa/specguard
+export SPECGUARD_ENDPOINT=https://specguard.example.com
+export SPECGUARD_API_KEY=sgk_…
+```
+
+`SPECGUARD_API_KEY` takes one key of either ingest kind: an `sgk_` repository key or an `sga_` agent key
+(recognised from its prefix). An `sgu_` person key is not accepted for ingest. When the key reaches a single
+repository no repository id is needed; a key that reaches several is refused with a `400` listing their names,
+and `SPECGUARD_REPOSITORY_ID` (`owner/name` or a numeric id) picks one.
+
+Run your tests with the reporter, one extra flag pair on `node --test`:
+
+```bash
+node --test --test-reporter=spec --test-reporter-destination=stdout \
+  --test-reporter=./node_modules/@yatfa/specguard/dist/node-test/reporter.js --test-reporter-destination=stderr
+```
+
+**Which tests are slowest?** After the run, ask `GET <endpoint>/api/v1/repository`: the answer is
+`latest_run.slowest_examples`, whose `rows` each carry `file_path`, `line_number` and `duration_seconds`.
+With no key nothing is sent and the run is written to the local development record instead.
+
+Details below: [Install](#install), [The reporter](#the-reporter) and the `sga_` agent-key paragraph in it.
+
+---
+
 Published as **`@yatfa/specguard`**; the repository is still named `specguard-ts`, because the bare
 `specguard` on npm belongs to an unrelated package. The scope is what drops the suffix from the installed
 name — nothing else about the client changed with it, the `User-Agent` below included.
