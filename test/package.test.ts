@@ -30,6 +30,8 @@ test("package.json declares ./node-test, ./vitest, and ./jest and no export for 
   assert.ok(pkg.bin["specguard"] === "./dist/cli.js", "bin points at the compiled CLI");
   assert.ok(pkg.bin["specguard-ingest"] === "./dist/ingest-cli.js",
     "the specguard-ingest replay bin ships with slice 6, as its own entry");
+  assert.ok(pkg.bin["specguard-coverage"] === "./dist/coverage-cli.js",
+    "the specguard-coverage forwarding bin ships as its own entry, beside specguard-ingest");
 });
 
 test("Vitest and Jest are OPTIONAL peers, never dependencies — installable where neither exists", () => {
