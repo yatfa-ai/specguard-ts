@@ -145,6 +145,18 @@ test("the URL: sgk_ key form is /api/v1/coverage, repository-scoped form is /api
   }
 });
 
+test("SPGD-2182: SPECGUARD_REPOSITORY_ID=owner/name reaches the URL-encoded coverage route", async () => {
+  const ws = workspace();
+  try {
+    const f = fakeFetch(() => new Response(ACCEPTED, { status: 202 }));
+    const r = await runCli([], ws.root, { ...ENV, SPECGUARD_REPOSITORY_ID: "acme/billing" }, f.fetchImpl);
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(f.calls.map((c) => c.url), ["https://sg.example.com/api/v1/repositories/acme%2Fbilling/coverage"]);
+  } finally {
+    ws.cleanup();
+  }
+});
+
 test("a path argument is read relative to the working directory", async () => {
   const ws = workspace();
   try {
@@ -290,7 +302,7 @@ test("an invalid SPECGUARD_REPOSITORY_ID is exit 2 and never reaches fetch", asy
     const f = fakeFetch(() => new Response(ACCEPTED, { status: 202 }));
     const r = await runCli([], ws.root, { ...ENV, SPECGUARD_REPOSITORY_ID: "../x" }, f.fetchImpl);
     assert.equal(r.code, 2);
-    assert.match(r.stderr, /specguard-coverage: error: SPECGUARD_REPOSITORY_ID must contain only letters, digits/);
+    assert.match(r.stderr, /specguard-coverage: error: SPECGUARD_REPOSITORY_ID must be a numeric repository id or owner\/name/);
     assert.equal(f.calls.length, 0);
   } finally {
     ws.cleanup();

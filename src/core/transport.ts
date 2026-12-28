@@ -109,12 +109,23 @@ export const ADVICE: Readonly<Record<number, string>> = {
 export const REPOSITORY_404_ADVICE =
   "no repository with that id is available to this API key — check SPECGUARD_REPOSITORY_ID";
 
-/** A repository id is one path segment: no dots, `/`, `?` or `#`. */
+/** A bare handle (numeric id or simple token): no dots, `/`, `?` or `#`. */
 const REPOSITORY_ID_PATTERN = /^[0-9A-Za-z_-]+$/;
 
-/** `true` when `id` is usable as the `:repository_id` path segment. */
+/** One `owner/name` segment: letters, digits, `-`, `_`, `.`. */
+const REPOSITORY_NAME_SEGMENT_PATTERN = /^[0-9A-Za-z_.-]+$/;
+
+/**
+ * `true` when `id` is usable as the repository path segment: either a bare
+ * handle (numeric id) or `owner/name` — exactly one `/`, each segment
+ * non-empty, `.` and `..` refused as segments. `ingestUrl` / `coverageUrl`
+ * send the `/` URL-encoded (`%2F`), so it stays one path segment.
+ */
 export function isValidRepositoryId(id: string): boolean {
-  return REPOSITORY_ID_PATTERN.test(id);
+  if (REPOSITORY_ID_PATTERN.test(id)) return true;
+  const parts = id.split("/");
+  if (parts.length !== 2) return false;
+  return parts.every((part) => part !== "." && part !== ".." && REPOSITORY_NAME_SEGMENT_PATTERN.test(part));
 }
 
 /**
@@ -126,14 +137,15 @@ export function isValidRepositoryId(id: string): boolean {
 export function repositoryIdProblem(env: Pick<RunnerEnv, "repositoryId">): string | null {
   const id = env.repositoryId ?? null;
   if (id === null || isValidRepositoryId(id)) return null;
-  return `SPECGUARD_REPOSITORY_ID must contain only letters, digits, "-" and "_" (got ${JSON.stringify(oneLine(id))})`;
+  return `SPECGUARD_REPOSITORY_ID must be a numeric repository id or owner/name, using only letters, digits, "-", "_" and "." (got ${JSON.stringify(oneLine(id))})`;
 }
 
 /**
  * THE ingest URL — the single builder `deliver` and `deliverRawLine` both
  * use, so the two sites cannot drift. No repository id: `<endpoint>/api/v1/ingest`
  * (an `sgk_` key). With one: `<endpoint>/api/v1/repositories/<id>/ingest`
- * (the only path an `sga_` agent key is accepted on). Returns `null` for an
+ * (the path that names a repository for an `sga_` agent key reaching several;
+ * an `owner/name` id goes out URL-encoded). Returns `null` for an
  * invalid id — nothing may be built from it; callers check
  * `repositoryIdProblem` first to say why.
  */
@@ -142,21 +154,21 @@ export function ingestUrl(env: Pick<RunnerEnv, "endpoint" | "repositoryId">): st
   const id = env.repositoryId ?? null;
   if (id === null) return `${base}/api/v1/ingest`;
   if (!isValidRepositoryId(id)) return null;
-  return `${base}/api/v1/repositories/${id}/ingest`;
+  return `${base}/api/v1/repositories/${encodeURIComponent(id)}/ingest`;
 }
 
 /**
  * THE coverage URL — `ingestUrl`'s sibling for `specguard-coverage`. No
  * repository id: `<endpoint>/api/v1/coverage` (an `sgk_` key). With one:
- * `<endpoint>/api/v1/repositories/<id>/coverage` (the only path an `sga_`
- * agent key is accepted on). `null` for an invalid id, exactly as `ingestUrl`.
+ * `<endpoint>/api/v1/repositories/<id>/coverage` (the path that names a
+ * repository for an `sga_` agent key; `owner/name` goes out URL-encoded). `null` for an invalid id, exactly as `ingestUrl`.
  */
 export function coverageUrl(env: Pick<RunnerEnv, "endpoint" | "repositoryId">): string | null {
   const base = (env.endpoint ?? "").replace(/\/+$/, "");
   const id = env.repositoryId ?? null;
   if (id === null) return `${base}/api/v1/coverage`;
   if (!isValidRepositoryId(id)) return null;
-  return `${base}/api/v1/repositories/${id}/coverage`;
+  return `${base}/api/v1/repositories/${encodeURIComponent(id)}/coverage`;
 }
 
 /**

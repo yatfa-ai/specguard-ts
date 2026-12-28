@@ -67,20 +67,22 @@ export SPECGUARD_API_KEY=sgk_…      # from your repository's settings
 export SPECGUARD_TIMEOUT=10         # optional; seconds, applied to the whole delivery
 ```
 
-**Using an `sga_` agent key?** An agent key covers a set of repositories and cannot name one itself, so the
-platform accepts it only at `POST <endpoint>/api/v1/repositories/<id>/ingest` and refuses it on the bare
-`/api/v1/ingest`. Set `SPECGUARD_REPOSITORY_ID` to the repository's numeric id (from `list_repositories`) and
-the client delivers there instead:
+**Using an `sga_` agent key?** An agent key that reaches exactly **one** repository needs nothing extra: leave
+`SPECGUARD_REPOSITORY_ID` unset and the client posts to the bare `/api/v1/ingest`, which resolves that repository.
+A key that reaches **several** is refused with a `400` listing their names; set `SPECGUARD_REPOSITORY_ID` to one of
+them — `owner/name` or the numeric id (from `list_repositories`) — and the client delivers to
+`POST <endpoint>/api/v1/repositories/<id>/ingest` instead:
 
 ```bash
 export SPECGUARD_API_KEY=sga_…
-export SPECGUARD_REPOSITORY_ID=42   # letters, digits, "-" and "_" only
+export SPECGUARD_REPOSITORY_ID=acme/billing   # or the numeric id, e.g. 42
 ```
 
-Unset or blank, the URL is the bare `/api/v1/ingest` an `sgk_` repository key uses. An id with any other
-character is never sent: the run falls back to the replay queue with a one-line warning (and
-`specguard-ingest` exits `2` once, up front). A `404` with an id set reads "no repository with that id is
-available to this API key — check SPECGUARD_REPOSITORY_ID".
+An `owner/name` is sent URL-encoded (`acme%2Fbilling`). Unset or blank, the URL is the bare `/api/v1/ingest`. A
+value that is neither a numeric id nor `owner/name` (letters, digits, `-`, `_` and, inside the name, `.`) is never
+sent: the run falls back to the replay queue with a one-line warning (and `specguard-ingest` exits `2` once, up
+front). A `404` with an id set reads "no repository with that id is available to this API key — check
+SPECGUARD_REPOSITORY_ID".
 
 **The API key is the switch.** With no key nothing is sent anywhere and the run is written to
 `log/test_results.local.jsonl` — the **local development record** — so local development needs no opt-out
@@ -562,7 +564,7 @@ Cobertura are refused by name rather than guessed at.
 **Run it after the run was ingested.** A coverage report attaches to a run SpecGuard already holds for the same
 commit (and `SPECGUARD_RUN_ID`, when your CI provider names one); the platform never creates a run for it, and
 answers 404 when it finds none. It reads the same `SPECGUARD_ENDPOINT`, `SPECGUARD_API_KEY`,
-`SPECGUARD_REPOSITORY_ID` (for an `sga_` agent key) and commit as the reporters.
+`SPECGUARD_REPOSITORY_ID` (for an `sga_` key reaching several repositories) and commit as the reporters.
 
 **Exit codes**, the same contract as `specguard-ingest`:
 
@@ -823,7 +825,7 @@ which is also why this applies to `CI_NODE_INDEX` when it repeats across dimensi
 ## The wire contract
 
 `POST <endpoint>/api/v1/ingest` with an `sgk_` repository key, or `POST <endpoint>/api/v1/repositories/<id>/ingest`
-with an `sga_` agent key (see "Using an `sga_` agent key?" near the top), `Authorization: Bearer <key>`,
+with an `sga_` agent key that names a repository (see "Using an `sga_` agent key?" near the top), `Authorization: Bearer <key>`,
 `Content-Type: application/json`. A body
 over **256 KiB** is gzipped with `Content-Encoding: gzip` — that threshold is the Ruby client's, and
 matching it keeps the two clients' behaviour on a large suite the same. Success is **`202 Accepted`**:
@@ -889,7 +891,7 @@ Self-hosting needs no code change — point `SPECGUARD_ENDPOINT` at your own dep
 - **No environment.** A fixed list of variables is read and no others: the ones that fill `commit_sha`,
   `branch` (plus, on a GitHub pull request, the JSON event file `GITHUB_EVENT_PATH` names, read for its head sha and repository names only), `ci_run_id` and `shard_id`, plus six that configure the client itself — `SPECGUARD_ENDPOINT`,
   `SPECGUARD_OUTPUT_PATH`, `SPECGUARD_LOCAL_OUTPUT_PATH`, `SPECGUARD_TIMEOUT`, `SPECGUARD_REPOSITORY_ID`
-  (the repository id in the ingest URL for an `sga_` agent key), and `SPECGUARD_API_KEY`,
+  (the repository id or `owner/name` in the ingest URL, for an `sga_` key reaching several repositories), and `SPECGUARD_API_KEY`,
   which leaves the machine only as the bearer token above.
 - **Proxy settings are read, and this is the one exception** — they decide only *where* the run goes,
   never what is in it.
