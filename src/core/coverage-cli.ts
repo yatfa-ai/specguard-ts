@@ -214,7 +214,9 @@ function acceptedLine(stored: Record<string, unknown> | null, sent: number): str
     parts.push(`${stored.branches_covered}/${stored.branches_total} branches covered`);
   }
   const run = stored.test_run_id === null || stored.test_run_id === undefined ? "" : ` for run ${String(stored.test_run_id)}`;
-  return `specguard-coverage: delivered coverage${run}: ${parts.join(", ")}\n`;
+  const repository = typeof stored.repository === "string" ? flatten(stored.repository) : "";
+  const to = repository === "" ? "" : ` to ${repository}`;
+  return `specguard-coverage: delivered coverage${to}${run}: ${parts.join(", ")}\n`;
 }
 
 function flatten(text: string): string {

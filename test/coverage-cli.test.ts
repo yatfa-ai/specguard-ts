@@ -82,6 +82,7 @@ async function runCli(
 }
 
 const ACCEPTED = JSON.stringify({
+  repository: "acme/billing",
   test_run_id: "41f2c9b8",
   files: 3,
   lines_covered: 9,
@@ -99,7 +100,7 @@ test("202 → exit 0, the report's fixture translated and posted to /api/v1/cove
     assert.equal(r.stderr, "");
     assert.equal(
       r.stdout,
-      "specguard-coverage: delivered coverage for run 41f2c9b8: 3 files, 9/11 lines covered, 7/8 branches covered\n",
+      "specguard-coverage: delivered coverage to acme/billing for run 41f2c9b8: 3 files, 9/11 lines covered, 7/8 branches covered\n",
     );
     assert.equal(f.calls.length, 1);
     const call = f.calls[0]!;
@@ -111,6 +112,52 @@ test("202 → exit 0, the report's fixture translated and posted to /api/v1/cove
     assert.equal(call.json.ci_run_id, "17442");
     assert.deepEqual(Object.keys(call.json.coverage).sort(), ["src/empty.js", "src/plain.js", "src/shapes.js"]);
     assert.deepEqual(call.json.coverage["src/plain.js"], { lines: [1] });
+  } finally {
+    ws.cleanup();
+  }
+});
+
+test("a 202 naming the repository but no run id → `delivered coverage to owner/name: …`", async () => {
+  const ws = workspace();
+  try {
+    const body = JSON.stringify({
+      repository: "acme/billing",
+      files: 3,
+      lines_covered: 9,
+      lines_relevant: 11,
+      branches_covered: 7,
+      branches_total: 8,
+    });
+    const f = fakeFetch(() => new Response(body, { status: 202 }));
+    const r = await runCli([], ws.root, ENV, f.fetchImpl);
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(
+      r.stdout,
+      "specguard-coverage: delivered coverage to acme/billing: 3 files, 9/11 lines covered, 7/8 branches covered\n",
+    );
+  } finally {
+    ws.cleanup();
+  }
+});
+
+test("a 202 without `repository` (older deployment) keeps today's exact line", async () => {
+  const ws = workspace();
+  try {
+    const body = JSON.stringify({
+      test_run_id: "41f2c9b8",
+      files: 3,
+      lines_covered: 9,
+      lines_relevant: 11,
+      branches_covered: 7,
+      branches_total: 8,
+    });
+    const f = fakeFetch(() => new Response(body, { status: 202 }));
+    const r = await runCli([], ws.root, ENV, f.fetchImpl);
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(
+      r.stdout,
+      "specguard-coverage: delivered coverage for run 41f2c9b8: 3 files, 9/11 lines covered, 7/8 branches covered\n",
+    );
   } finally {
     ws.cleanup();
   }
@@ -435,7 +482,7 @@ test("bin: the compiled entry forwards a report end to end (exit 0 against a cap
         SPECGUARD_TIMEOUT: "2",
       },
     });
-    assert.match(stdout, /delivered coverage for run 41f2c9b8/);
+    assert.match(stdout, /delivered coverage to acme\/billing for run 41f2c9b8/);
     assert.equal(bodies.length, 1);
     assert.ok(bodies[0]!.startsWith("/api/v1/coverage {"));
     assert.ok(bodies[0]!.includes('"src/shapes.js"'));
