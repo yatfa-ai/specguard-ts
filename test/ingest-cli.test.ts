@@ -1084,6 +1084,54 @@ test("delivery: 202s are accepted, reported per line, folded where observed", as
   }
 });
 
+test("delivery: a 202 naming its repository ends the accepted line with `, repository owner/name`", async () => {
+  const srv = await captureServer({ status: 202, body: '{"test_run_id":"41f2c9b8","repository":"acme/billing"}' });
+  try {
+    const file = tmpFile("q.jsonl", `${runLine("17442")}\n`);
+    const r = await runCli([file], srv.url);
+    assert.equal(r.code, 0);
+    assert.match(r.stdout, /^line 1: accepted — HTTP 202, test_run_id 41f2c9b8, ci_run_id 17442, repository acme\/billing$/m);
+    rm(file);
+  } finally {
+    await srv.close();
+  }
+});
+
+test("delivery: a 202 whose repository is absent, empty or not a string renders today's accepted line", async () => {
+  for (const body of [
+    '{"test_run_id":"41f2c9b8"}',
+    '{"test_run_id":"41f2c9b8","repository":""}',
+    '{"test_run_id":"41f2c9b8","repository":"   "}',
+    '{"test_run_id":"41f2c9b8","repository":null}',
+    '{"test_run_id":"41f2c9b8","repository":42}',
+    '{"test_run_id":"41f2c9b8","repository":{"full_name":"acme/billing"}}',
+  ]) {
+    const srv = await captureServer({ status: 202, body });
+    try {
+      const file = tmpFile("q.jsonl", `${runLine("17442")}\n`);
+      const r = await runCli([file], srv.url);
+      assert.equal(r.code, 0);
+      assert.match(r.stdout, /^line 1: accepted — HTTP 202, test_run_id 41f2c9b8, ci_run_id 17442$/m, body);
+      assert.ok(!r.stdout.includes("repository"), body);
+      rm(file);
+    } finally {
+      await srv.close();
+    }
+  }
+});
+
+test("delivery: the 202's repository is flattened to one line", async () => {
+  const srv = await captureServer({ status: 202, body: '{"test_run_id":"t1","repository":"acme/bil\\nling"}' });
+  try {
+    const file = tmpFile("q.jsonl", `${runLine("17442")}\n`);
+    const r = await runCli([file], srv.url);
+    assert.match(r.stdout, /^line 1: accepted — HTTP 202, test_run_id t1, ci_run_id 17442, repository acme\/bil ling$/m);
+    rm(file);
+  } finally {
+    await srv.close();
+  }
+});
+
 test("delivery: a 202 body without a test_run_id is still an acceptance, reported as '(not reported)'", async () => {
   const srv = await captureServer({ status: 202, body: "" });
   try {

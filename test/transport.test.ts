@@ -854,6 +854,18 @@ test("coverageUrl: bare /api/v1/coverage, or the repository-scoped route; null f
   }
 });
 
+test("deliverRawLine reads the 202's repository (flattened), and null when absent, empty or not a string", async () => {
+  const read = async (body: string) =>
+    deliverRawLine("{}", env(), { fetchImpl: recordingFetch(202, body).fetchImpl });
+  assert.deepEqual(await read('{"test_run_id":"7","repository":"acme/billing"}'), {
+    outcome: "accepted", status: 202, testRunId: "7", repository: "acme/billing",
+  });
+  assert.equal((await read('{"test_run_id":"7","repository":"a/b\\nc"}') as { repository: string }).repository, "a/b c");
+  for (const body of ['{"test_run_id":"7"}', '{"repository":""}', '{"repository":5}', "nope", ""]) {
+    assert.equal((await read(body) as { repository: string | null }).repository, null, body);
+  }
+});
+
 test("deliverCoverage posts to the coverage route and hands back the parsed 202 body", async () => {
   const r = recordingFetch(202, '{"files":2,"test_run_id":"7"}');
   const out = await deliverCoverage('{"coverage":{}}', env({ endpoint: "https://sg.example.com", repositoryId: "42" }), {
