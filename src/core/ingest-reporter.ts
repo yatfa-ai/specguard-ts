@@ -12,7 +12,8 @@ import type { Drained, Folding, LineResult, ListedLine, Source, StatusCounts } f
  * == Why a second renderer, on the one command that most needed it
  *
  * An HTTP 400 is the only *permanent* verdict in this command's contract
- * (`CONTENT_REFUSAL_CODES`) — a refused line is refused every time it is
+ * (`CONTENT_REFUSAL_CODES`; the one 400 that is not a payload verdict, `reason:
+ * "repository_required"`, is reported `undelivered` instead) — a refused line is refused every time it is
  * offered — so the only way to land the run is to learn which specs the
  * platform objected to and fix the payload. The platform sends one error per
  * offending spec, and the refusal parse (`transport.ts`'s `refusalReasons`)

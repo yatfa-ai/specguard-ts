@@ -3,7 +3,7 @@ import path from "node:path";
 import { buildCoveragePayload, UnusableCoverage } from "./coverage-payload.js";
 import { readRunnerEnv } from "./env.js";
 import { resolveRunRoots } from "./path-root.js";
-import { ADVICE, deliverCoverage, describeHttpFailure, repositoryIdProblem, version } from "./transport.js";
+import { ADVICE, deliverCoverage, describeHttpFailure, isRepositoryRequired, repositoryIdProblem, version } from "./transport.js";
 
 /**
  * `specguard-coverage` — forward a CI-produced Istanbul `coverage-final.json`
@@ -20,7 +20,9 @@ import { ADVICE, deliverCoverage, describeHttpFailure, repositoryIdProblem, vers
  * Exit codes — `specguard-ingest`'s contract, over one delivery:
  *
  *   0  the platform accepted the report (202)
- *   1  the platform refused the report's content (400), reasons printed
+ *   1  the platform refused the report's content (400), reasons printed —
+ *      except a 400 with `reason: "repository_required"`, a setup refusal
+ *      (an agent key reaching several repositories, none named), which is 2
  *   2  this tool could not do its job: bad usage, no endpoint / key / commit
  *      configured, a file it could not read or that is not a
  *      coverage-final.json, or a delivery that never got a verdict about the
@@ -83,7 +85,8 @@ function helpText(): string {
     "",
     "Exit codes:",
     "  0  the report was accepted",
-    "  1  the platform refused the report's content (HTTP 400)",
+    "  1  the platform refused the report's content (HTTP 400, except",
+    "     reason repository_required, which is a setup problem: exit 2)",
     "  2  this tool could not do its job — misuse, an unusable file, no",
     "     configuration, or a delivery that got no verdict on the content",
     "     (401, 404, 429, 5xx, no connection)",
@@ -163,8 +166,12 @@ export async function run(
       return EXIT_MISUSE;
     }
 
-    stderr.write(`specguard-coverage: ${failureLine(result.status, result.detail, result.reasons, env.repositoryId !== null)}\n`);
-    if (result.status === CONTENT_REFUSAL_CODE) {
+    stderr.write(
+      `specguard-coverage: ${failureLine(result.status, result.detail, result.reasons, env.repositoryId !== null, result.reason)}\n`,
+    );
+    // A 400 `repository_required` is a setup refusal, not a verdict on the
+    // report: its one sentence is already on the line above, and it is exit 2.
+    if (result.status === CONTENT_REFUSAL_CODE && !isRepositoryRequired(result.status, result.reason)) {
       for (const reason of result.reasons ?? []) stderr.write(`  - ${flatten(reason)}\n`);
       return EXIT_REFUSED;
     }
@@ -230,7 +237,16 @@ function flatten(text: string): string {
  * endpoint is fine and whose run simply has not been ingested yet — the
  * platform's own message says so and is printed instead.
  */
-function failureLine(status: number, detail: string, reasons: string[] | null, repositoryIdSent: boolean): string {
+function failureLine(
+  status: number,
+  detail: string,
+  reasons: string[] | null,
+  repositoryIdSent: boolean,
+  reason: string | null,
+): string {
+  // The setup refusal keeps the platform's sentence (it lists the repository
+  // names) on the one line; nothing is listed after it.
+  if (isRepositoryRequired(status, reason)) return describeHttpFailure(status, detail, reasons, repositoryIdSent, reason);
   if (status === 404) {
     const message = reasons === null || reasons[0] === undefined ? "" : flatten(reasons[0]);
     if (message !== "") return `HTTP 404 — ${message}`;

@@ -252,6 +252,38 @@ test("400 with reasons → exit 1, every reason printed", async () => {
   }
 });
 
+test("SPGD-2227: a 400 reason repository_required is exit 2 naming SPECGUARD_REPOSITORY_ID, no reason list", async () => {
+  const ws = workspace();
+  try {
+    const message =
+      "This agent key covers several repositories (a/b, c/d), so the request must name the one to ingest: POST /api/v1/repositories/<owner/name>/coverage, or set SPECGUARD_REPOSITORY_ID.";
+    const body = JSON.stringify({ error: "bad_request", message, details: [message], reason: "repository_required" });
+    const f = fakeFetch(() => new Response(body, { status: 400 }));
+    const r = await runCli([], ws.root, ENV, f.fetchImpl);
+    assert.equal(r.code, 2);
+    assert.equal(r.stdout, "");
+    assert.equal(
+      r.stderr,
+      `specguard-coverage: HTTP 400 — this agent key reaches several repositories — set SPECGUARD_REPOSITORY_ID to one of them — ${message}\n`,
+    );
+  } finally {
+    ws.cleanup();
+  }
+});
+
+test("SPGD-2227: a 400 with another reason is still the payload verdict, exit 1", async () => {
+  const ws = workspace();
+  try {
+    const body = JSON.stringify({ message: "m", details: ["bad file"], reason: "something_else" });
+    const f = fakeFetch(() => new Response(body, { status: 400 }));
+    const r = await runCli([], ws.root, ENV, f.fetchImpl);
+    assert.equal(r.code, 1);
+    assert.equal(r.stderr, "specguard-coverage: HTTP 400 — the endpoint rejected the payload\n  - bad file\n");
+  } finally {
+    ws.cleanup();
+  }
+});
+
 test("401 / 429 / 500 are exit 2 — the platform never judged the report", async () => {
   const ws = workspace();
   try {

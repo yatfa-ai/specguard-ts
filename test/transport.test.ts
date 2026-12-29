@@ -6,7 +6,7 @@ import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { coverageUrl, deliver, deliverCoverage, deliverRawLine, describeHttpFailure, GZIP_THRESHOLD_BYTES, ingestUrl, refusalReasons, repositoryIdProblem, version } from "../src/core/transport.js";
+import { coverageUrl, deliver, deliverCoverage, deliverRawLine, describeHttpFailure, GZIP_THRESHOLD_BYTES, ingestUrl, refusalReason, refusalReasons, repositoryIdProblem, version } from "../src/core/transport.js";
 import type { RunnerEnv } from "../src/core/env.js";
 import type { Envelope } from "../src/core/types.js";
 import type { SpecRow } from "../src/core/types.js";
@@ -882,7 +882,7 @@ test("deliverCoverage never throws: an unreadable 202 body, a refusal, a bad id 
   const refused = await deliverCoverage("{}", env(), {
     fetchImpl: recordingFetch(400, '{"details":["a","b"]}').fetchImpl,
   });
-  assert.deepEqual(refused, { outcome: "http-error", status: 400, detail: '{"details":["a","b"]}', reasons: ["a", "b"] });
+  assert.deepEqual(refused, { outcome: "http-error", status: 400, detail: '{"details":["a","b"]}', reasons: ["a", "b"], reason: null });
 
   const r = recordingFetch();
   const bad = await deliverCoverage("{}", env({ repositoryId: "../x" }), { fetchImpl: r.fetchImpl });
@@ -891,4 +891,81 @@ test("deliverCoverage never throws: an unreadable 202 body, a refusal, a bad id 
 
   const dead = await deliverCoverage("{}", env());
   assert.equal(dead.outcome, "network-error");
+});
+
+// --- SPGD-2227: a 400 `repository_required` is a setup refusal ---------------
+
+const REQUIRED_MESSAGE =
+  "This agent key covers several repositories (a/b, c/d), so the request must name the one to ingest: POST /api/v1/repositories/<owner/name>/ingest, or set SPECGUARD_REPOSITORY_ID.";
+const REQUIRED_BODY = JSON.stringify({
+  error: "bad_request",
+  message: REQUIRED_MESSAGE,
+  details: [REQUIRED_MESSAGE],
+  reason: "repository_required",
+});
+
+test("SPGD-2227: refusalReason reads a string `reason` off a JSON object and degrades to null otherwise", () => {
+  assert.equal(refusalReason(REQUIRED_BODY), "repository_required");
+  assert.equal(refusalReason('{"reason":"a\\n  b"}'), "a b", "flattened to one line");
+  assert.equal(refusalReason('{"message":"m"}'), null);
+  assert.equal(refusalReason('{"reason":7}'), null);
+  assert.equal(refusalReason('{"reason":["x"]}'), null);
+  assert.equal(refusalReason('{"reason":""}'), null);
+  assert.equal(refusalReason("not json"), null);
+  assert.equal(refusalReason(""), null);
+  assert.equal(refusalReason("null"), null);
+  assert.equal(refusalReason("[]"), null);
+  assert.equal(refusalReason('"repository_required"'), null);
+});
+
+test("SPGD-2227: describeHttpFailure swaps the 400 advice only for repository_required", () => {
+  assert.equal(
+    describeHttpFailure(400, REQUIRED_BODY, [REQUIRED_MESSAGE], false, "repository_required"),
+    `HTTP 400 — this agent key reaches several repositories — set SPECGUARD_REPOSITORY_ID to one of them — ${REQUIRED_MESSAGE}`,
+  );
+  // Any other reason, or none, is the old payload verdict line.
+  assert.equal(
+    describeHttpFailure(400, "x", ["a", "b"], false, "other_reason"),
+    "HTTP 400 — the endpoint rejected the payload — x",
+  );
+  assert.equal(describeHttpFailure(400, "x", null, false, null), "HTTP 400 — the endpoint rejected the payload");
+  // The reason means nothing on another status.
+  assert.equal(describeHttpFailure(401, "x", null, false, "repository_required"), "HTTP 401 — the API key was not accepted");
+});
+
+test("SPGD-2227: deliverRawLine and deliverCoverage carry the 400 reason; deliver() warns with the corrected advice", async () => {
+  const srv = await startServer((req, res) => {
+    res.statusCode = 400;
+    res.end(REQUIRED_BODY);
+  });
+  try {
+    const raw = await deliverRawLine(JSON.stringify(envelope()), env({ endpoint: srv.url }));
+    assert.equal(raw.outcome, "http-error");
+    assert.equal(raw.outcome === "http-error" && raw.reason, "repository_required");
+    const cov = await deliverCoverage("{}", env({ endpoint: srv.url }));
+    assert.equal(cov.outcome === "http-error" && cov.reason, "repository_required");
+
+    const warnings: string[] = [];
+    await deliver(envelope(), env({ endpoint: srv.url }), {
+      warn: (m) => warnings.push(m),
+      appendFileImpl: async () => undefined,
+    });
+    assert.match(warnings[0] ?? "", /HTTP 400 — this agent key reaches several repositories — set SPECGUARD_REPOSITORY_ID/);
+    assert.ok(!(warnings[0] ?? "").includes("rejected the payload"));
+  } finally {
+    await srv.close();
+  }
+  // An unparseable body, or a non-string reason, keeps the old reading.
+  for (const body of ["not json", '{"reason":42,"message":"m"}']) {
+    const bad = await startServer((req, res) => {
+      res.statusCode = 400;
+      res.end(body);
+    });
+    try {
+      const raw = await deliverRawLine(JSON.stringify(envelope()), env({ endpoint: bad.url }));
+      assert.equal(raw.outcome === "http-error" && raw.reason, null);
+    } finally {
+      await bad.close();
+    }
+  }
 });

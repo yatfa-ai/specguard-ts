@@ -2,7 +2,7 @@ import { chmod, readFile, realpath, rename, stat, unlink, writeFile } from "node
 import { existsSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { readRunnerEnv, type RunnerEnv } from "./env.js";
-import { deliverRawLine, describeHttpFailure, repositoryIdProblem, version } from "./transport.js";
+import { deliverRawLine, describeHttpFailure, isRepositoryRequired, repositoryIdProblem, version } from "./transport.js";
 import { renderDelivery, renderListing } from "./ingest-reporter.js";
 
 /**
@@ -19,6 +19,8 @@ import { renderDelivery, renderListing } from "./ingest-reporter.js";
  *   0  every line was accepted (or the file was listed)
  *   1  at least one line was REFUSED BY THE ENDPOINT as content — HTTP 400
  *      only, the one response the platform forms an opinion about a payload in
+ *      (except a 400 with `reason: "repository_required"`, a setup refusal —
+ *      an agent key reaching several repositories with none named — which is 2)
  *   2  this tool could not do its job — bad flags, no endpoint/key, an
  *      unreadable file, an unparseable line, 401/404/429/5xx, a delivery that
  *      never reached the endpoint (no verdict about the run exists in any of
@@ -48,6 +50,8 @@ export const EXIT_MISUSE = 2;
  * they are "not delivered" (2), never "refused" (1). A list of one so a
  * platform that grows a second verdict is a one-line change; under-claiming
  * sends an operator to look at their setup, not at a suite never judged.
+ * The one exception inside 400 is `reason: "repository_required"`
+ * (`isRepositoryRequired`): the payload was never read, so it is undelivered.
  */
 const CONTENT_REFUSAL_CODES: readonly number[] = [400];
 
@@ -643,7 +647,8 @@ function helpText(): string {
     "Exit codes:",
     "  0  every line was accepted — or, with --list, the file was listed",
     "  1  at least one line was refused by the endpoint — it read the payload",
-    "     and said no (HTTP 400). Unreachable with --list",
+    "     and said no (HTTP 400, except reason repository_required: that is a",
+    "     setup problem, a 2). Unreachable with --list",
     "  2  this tool could not do its job — bad flags, no endpoint or API key,",
     "     an unreadable file, an unparseable line, a delivery that never",
     "     reached the endpoint, or one the endpoint answered without ever",
@@ -834,10 +839,15 @@ async function deliverLine(
     };
   }
   if (raw.outcome === "http-error") {
-    const detail = describeHttpFailure(raw.status, raw.detail, raw.reasons, env.repositoryId != null);
+    const detail = describeHttpFailure(raw.status, raw.detail, raw.reasons, env.repositoryId != null, raw.reason);
     return {
       number,
-      status: CONTENT_REFUSAL_CODES.includes(raw.status) ? "refused" : "undelivered",
+      // A 400 `repository_required` is the one 400 that is not a verdict on the
+      // payload: the key was never told which repository to judge it for.
+      status:
+        CONTENT_REFUSAL_CODES.includes(raw.status) && !isRepositoryRequired(raw.status, raw.reason)
+          ? "refused"
+          : "undelivered",
       detail,
       code: raw.status,
       // `raw.reasons` verbatim — the whole array off the refusal body, not
