@@ -1556,6 +1556,7 @@ test("SPGD-1226: a 400's details array reaches the report — every spec named u
     assert.equal(line.status, "refused");
     assert.equal(line.code, 400);
     assert.equal(line.test_run_id, null);
+    assert.equal(line.repository, null);
     assert.equal(line.ci_run_id, "17");
     assert.deepEqual(line.reasons, specs, "every offending spec, no cap, no ellipsis, no truncation");
     assert.equal((doc.summary as Record<string, unknown>).refused, 1);
@@ -1604,6 +1605,7 @@ test("SPGD-1226: the --json document carries the published shape over a mixed fi
       code: 202,
       reasons: [],
       test_run_id: "tr_1",
+      repository: null,
       ci_run_id: "run-1",
     });
     assert.deepEqual(lines[1], {
@@ -1612,6 +1614,7 @@ test("SPGD-1226: the --json document carries the published shape over a mixed fi
       code: 400,
       reasons: specs,
       test_run_id: null,
+      repository: null,
       ci_run_id: "run-2",
     });
     // 401: arrived, stored nothing, said nothing readable — reasons [].
@@ -1621,6 +1624,7 @@ test("SPGD-1226: the --json document carries the published shape over a mixed fi
       code: 401,
       reasons: [],
       test_run_id: null,
+      repository: null,
       ci_run_id: "run-3",
     });
     const unparseable = lines[3] as Record<string, unknown>;
@@ -1628,6 +1632,7 @@ test("SPGD-1226: the --json document carries the published shape over a mixed fi
     assert.equal(unparseable.status, "unparseable");
     assert.equal(unparseable.code, null);
     assert.equal(unparseable.test_run_id, null);
+    assert.equal(unparseable.repository, null);
     assert.equal(unparseable.ci_run_id, null);
     assert.ok(
       Array.isArray(unparseable.reasons) &&
@@ -1640,6 +1645,33 @@ test("SPGD-1226: the --json document carries the published shape over a mixed fi
     rm(file);
   } finally {
     await srv.close();
+  }
+});
+
+test("SPGD-2219: --json delivered lines carry the 202's repository, and null wherever the text row says nothing", async () => {
+  const keys = ["number", "status", "code", "reasons", "test_run_id", "repository", "ci_run_id"];
+  const named = await captureServer({ status: 202, body: '{"test_run_id":"7","repository":"acme/billing"}' });
+  const unnamed = await captureServer({ status: 202, body: '{"test_run_id":"7"}' });
+  const refused = await captureServer({ status: 400, body: '{"error":"bad_request","message":"nope"}' });
+  try {
+    const file = tmpFile("q.jsonl", `${runLine("17442")}\n`);
+    const a = (parseDocument((await runCli(["--json", file], named.url)).stdout).lines as Record<string, unknown>[])[0]!;
+    assert.deepEqual(Object.keys(a), keys, "repository sits between test_run_id and ci_run_id");
+    assert.equal(a.repository, "acme/billing");
+    const b = (parseDocument((await runCli(["--json", file], unnamed.url)).stdout).lines as Record<string, unknown>[])[0]!;
+    assert.equal(b.status, "accepted");
+    assert.equal(b.repository, null, "a 202 that names no repository");
+    const c = (parseDocument((await runCli(["--json", file], refused.url)).stdout).lines as Record<string, unknown>[])[0]!;
+    assert.equal(c.status, "refused");
+    assert.equal(c.repository, null);
+    const d = (parseDocument((await runCli(["--json", file], "http://127.0.0.1:1")).stdout).lines as Record<string, unknown>[])[0]!;
+    assert.equal(d.status, "undelivered");
+    assert.equal(d.repository, null);
+    rm(file);
+  } finally {
+    await named.close();
+    await unnamed.close();
+    await refused.close();
   }
 });
 
@@ -1711,6 +1743,7 @@ test("SPGD-1241: under --json an invalid-UTF-8 line's document row carries the U
       code: null,
       reasons: ["the line is not valid UTF-8, so it cannot be a run"],
       test_run_id: null,
+      repository: null,
       ci_run_id: null,
     });
     assert.equal(srv.bodies.length, 1, "the good line still delivered");
