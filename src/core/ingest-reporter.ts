@@ -231,6 +231,10 @@ function selector(source: Source): string | null {
  * refused, DNS, TLS, a timeout). Together with `status` it is what tells the
  * two apart from a refusal, which is why `reasons` can collapse all three
  * into one list.
+ *
+ * `repository` is the `owner/name` the 202 named, and `null` everywhere else
+ * (refused, undelivered, unparseable, or an accepted 202 that named none) —
+ * the same "null where the text row says nothing" as `test_run_id`.
  */
 function delivered(result: LineResult): Record<string, unknown> {
   return {
@@ -239,6 +243,7 @@ function delivered(result: LineResult): Record<string, unknown> {
     code: result.code,
     reasons: reasons(result.reasons),
     test_run_id: result.testRunId,
+    repository: result.repository,
     ci_run_id: result.ciRunId,
   };
 }

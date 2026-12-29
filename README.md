@@ -501,11 +501,11 @@ specguard-ingest --json log/test_results.jsonl
   },
   "lines": [
     { "number": 1, "status": "accepted", "code": 202, "reasons": [],
-      "test_run_id": "41f2c9b8", "ci_run_id": "17442" },
+      "test_run_id": "41f2c9b8", "repository": "acme/billing", "ci_run_id": "17442" },
     { "number": 2, "status": "accepted", "code": 202, "reasons": [],
-      "test_run_id": "41f2c9b8", "ci_run_id": "17442" },
+      "test_run_id": "41f2c9b8", "repository": "acme/billing", "ci_run_id": "17442" },
     { "number": 3, "status": "refused", "code": 400, "test_run_id": null,
-      "ci_run_id": "17443",
+      "repository": null, "ci_run_id": "17443",
       "reasons": [
         "specs[417] spec/models/user_spec.rb:88: duration must be a non-negative number when present",
         "specs[418] spec/models/user_spec.rb:96: duration must be a non-negative number when present"
@@ -532,15 +532,17 @@ specguard-ingest --json log/test_results.jsonl
 | `lines[]` | one entry per row, in the file's order |
 | `foldings[]` | folding, **observed**: the lines that went out with one `ci_run_id` and came back with one `test_run_id`. The same statement the text report makes as a sentence |
 
-Every delivered line has the same six keys — `number`, `status`, `code`, `reasons`, `test_run_id`,
-`ci_run_id`. `status` uses the tool's vocabulary (`undelivered`, where the text row prints `not
+Every delivered line has the same keys — `number`, `status`, `code`, `reasons`, `test_run_id`,
+`repository`, `ci_run_id`. `status` uses the tool's vocabulary (`undelivered`, where the text row prints `not
 delivered`). `code` is the HTTP status, or **`null`** where there is not one: a line that was never a
 run, and a delivery that got no answer at all. `reasons` is why the line did not land — **always** a list
 of strings, never null and never a bare string, so a consumer never branches on its type: SpecGuard's own
 per-spec errors on a refusal (**all** of them, in its order, uncapped), the parse problem where the line
 was not a run, the error where nothing reached the endpoint, and `[]` where it landed or where the
 refusal's body said anything unreadable. `test_run_id` and `ci_run_id` are `null` where the row says
-`(not reported)` / `no ci_run_id`.
+`(not reported)` / `no ci_run_id`. `repository` is the `owner/name` the 202 named — what the accepted
+text row ends with — and `null` on every other line: refused, undelivered, unparseable, and an accepted
+line whose 202 named none (a deployment that does not say).
 
 A `--list` document has the same shape with `"mode": "list"`: every delivery count is `0`, `attempted` is
 `0`, `foldings` is `[]`, and each line has the eight keys `number`, `status` (`"listed"` or
