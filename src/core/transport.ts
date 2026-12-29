@@ -402,8 +402,12 @@ export interface RawDeliveryDeps {
 }
 
 export type RawDeliveryResult =
-  /** A 2xx. `testRunId` is the 202 body's run id when one was readable. */
-  | { outcome: "accepted"; status: number; testRunId: string | null }
+  /**
+   * A 2xx. `testRunId` is the 202 body's run id when one was readable;
+   * `repository` is the `owner/name` the run was stored on (the 202's
+   * `repository`), flattened to one line, `null` when the body carried none.
+   */
+  | { outcome: "accepted"; status: number; testRunId: string | null; repository: string | null }
   /**
    * fetch resolved a non-2xx — the endpoint answered without storing.
    * `reasons` is the refusal body's per-spec `details` array (or the
@@ -440,7 +444,12 @@ export async function deliverRawLine(
 ): Promise<RawDeliveryResult> {
   const raw = await postRaw(line, ingestUrl(env), env, deps);
   if (raw.outcome !== "accepted") return raw;
-  return { outcome: "accepted", status: raw.status, testRunId: testRunIdOf(raw.bodyText) };
+  return {
+    outcome: "accepted",
+    status: raw.status,
+    testRunId: testRunIdOf(raw.bodyText),
+    repository: repositoryOf(raw.bodyText),
+  };
 }
 
 export type CoverageDeliveryResult =
@@ -540,6 +549,14 @@ function parsedObject(bodyText: string): Record<string, unknown> | null {
 function testRunIdOf(bodyText: string): string | null {
   const id = parsedObject(bodyText)?.test_run_id;
   return typeof id === "string" && id !== "" ? id : null;
+}
+
+/** The 202 body's `repository` (`owner/name`), flattened to one line; null when absent, non-string or empty. */
+function repositoryOf(bodyText: string): string | null {
+  const repository = parsedObject(bodyText)?.repository;
+  if (typeof repository !== "string") return null;
+  const flat = oneLine(repository);
+  return flat === "" ? null : flat;
 }
 
 function errorMessage(err: unknown): string {

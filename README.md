@@ -299,12 +299,17 @@ specguard-ingest log/test_results.jsonl
 exits 0 — it needs no file, no endpoint and no API key.
 
 ```
-line 1: accepted — HTTP 202, test_run_id 41f2c9b8, ci_run_id 17442
-line 2: accepted — HTTP 202, test_run_id 41f2c9b8, ci_run_id 17442
+line 1: accepted — HTTP 202, test_run_id 41f2c9b8, ci_run_id 17442, repository acme/billing
+line 2: accepted — HTTP 202, test_run_id 41f2c9b8, ci_run_id 17442, repository acme/billing
 specguard-ingest: delivered 2 of 2 runs from log/test_results.jsonl
 specguard-ingest: lines 1, 2 carried ci_run_id 17442 and each came back with
 test_run_id 41f2c9b8 — the endpoint folded them onto one run
 ```
+
+The `, repository acme/billing` clause is the `owner/name` the endpoint says it stored the run on (the
+202's `repository`) — the answer to "which repository did this land on?" when the key covers several.
+It is left off when the 202 names none. It is a text-report clause only; the `--json` document is
+unchanged.
 
 It reads the same `SPECGUARD_ENDPOINT`, `SPECGUARD_API_KEY`, `SPECGUARD_REPOSITORY_ID` and `SPECGUARD_TIMEOUT` the reporters do, and
 sends each line through the same delivery path — URL join, gzip threshold, headers, timeout — so a replay
@@ -404,7 +409,7 @@ specguard-ingest --drain log/test_results.jsonl
 ```
 
 ```
-line 1: accepted — HTTP 202, test_run_id 41f2c9b8, ci_run_id 17442
+line 1: accepted — HTTP 202, test_run_id 41f2c9b8, ci_run_id 17442, repository acme/billing
 line 2: not delivered — HTTP 503 — upstream is down
 specguard-ingest: delivered 1 of 2 runs from log/test_results.jsonl; 1 could not be delivered; 1 accepted line removed from log/test_results.jsonl
 ```

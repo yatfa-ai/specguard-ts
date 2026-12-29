@@ -102,6 +102,8 @@ export interface LineResult {
   reasons: string[] | null;
   /** The endpoint's run id, on an acceptance. */
   testRunId: string | null;
+  /** The `owner/name` the endpoint stored the run on (the 202's `repository`); `null` when it named none. */
+  repository: string | null;
   /** The line's own ci_run_id, when it carried one — the folding key. */
   ciRunId: string | null;
 }
@@ -795,6 +797,7 @@ async function deliverLine(
       code: null,
       reasons: [problem],
       testRunId: null,
+      repository: null,
       ciRunId: null,
     };
   }
@@ -808,6 +811,7 @@ async function deliverLine(
       code: null,
       reasons: [parsed.problem],
       testRunId: null,
+      repository: null,
       ciRunId: null,
     };
   }
@@ -825,6 +829,7 @@ async function deliverLine(
       code: raw.status,
       reasons: [],
       testRunId: raw.testRunId,
+      repository: raw.repository,
       ciRunId,
     };
   }
@@ -840,6 +845,7 @@ async function deliverLine(
       // said nothing readable, which the reporter renders as `[]`.
       reasons: raw.reasons,
       testRunId: null,
+      repository: null,
       ciRunId,
     };
   }
@@ -852,6 +858,7 @@ async function deliverLine(
     code: null,
     reasons: [raw.detail],
     testRunId: null,
+    repository: null,
     ciRunId,
   };
 }
@@ -861,6 +868,7 @@ function lineReport(result: LineResult): string {
   if (result.status === "accepted") {
     line += `, test_run_id ${result.testRunId ?? "(not reported)"}`;
     line += result.ciRunId !== null ? `, ci_run_id ${result.ciRunId}` : ", no ci_run_id";
+    if (result.repository !== null) line += `, repository ${result.repository}`;
   }
   return line;
 }
