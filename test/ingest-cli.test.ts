@@ -2641,3 +2641,61 @@ test("SPGD-1462: keeps the numbering guarantee scoped in the README and the help
   assert.ok(screen.includes("describe <file> as it was read, not as the next run finds it"));
   assert.ok(screen.includes("resume by re-running --list (or --drain) rather than reusing those numbers"));
 });
+
+// --- SPGD-2227: a 400 `repository_required` is undelivered, not refused ------
+
+const REQUIRED_MESSAGE =
+  "This agent key covers several repositories (a/b, c/d), so the request must name the one to ingest: POST /api/v1/repositories/<owner/name>/ingest, or set SPECGUARD_REPOSITORY_ID.";
+const REQUIRED_BODY = JSON.stringify({
+  error: "bad_request",
+  message: REQUIRED_MESSAGE,
+  details: [REQUIRED_MESSAGE],
+  reason: "repository_required",
+});
+
+test("SPGD-2227: a 400 reason repository_required is undelivered (exit 2) naming SPECGUARD_REPOSITORY_ID, never refused", async () => {
+  const srv = await captureServer({ status: 400, body: REQUIRED_BODY });
+  try {
+    const file = tmpFile("q.jsonl", `${runLine("17")}\n`);
+    const r = await runCli([file], srv.url);
+    assert.equal(r.code, 2);
+    assert.ok(
+      r.stdout.split("\n").includes(
+        `line 1: not delivered — HTTP 400 — this agent key reaches several repositories — set SPECGUARD_REPOSITORY_ID to one of them — ${REQUIRED_MESSAGE}`,
+      ),
+      r.stdout,
+    );
+    assert.ok(!r.stdout.includes("refused"), r.stdout);
+    assert.ok(!r.stdout.includes("rejected the payload"), r.stdout);
+    rm(file);
+
+    const file2 = tmpFile("q.jsonl", `${runLine("17")}\n`);
+    const j = await runCli(["--json", file2], srv.url);
+    assert.equal(j.code, 2);
+    const doc = parseDocument(j.stdout);
+    const line = (doc.lines as Record<string, unknown>[])[0]!;
+    assert.equal(line.status, "undelivered");
+    assert.equal(line.code, 400);
+    assert.deepEqual(line.reasons, [REQUIRED_MESSAGE]);
+    assert.equal((doc.summary as Record<string, unknown>).refused, 0);
+    assert.equal((doc.summary as Record<string, unknown>).undelivered, 1);
+    rm(file2);
+  } finally {
+    await srv.close();
+  }
+});
+
+test("SPGD-2227: a 400 with another reason, or an unreadable one, stays refused (exit 1)", async () => {
+  for (const body of ['{"error":"bad_request","message":"nope","reason":"something_else"}', '{"message":"nope","reason":42}']) {
+    const srv = await captureServer({ status: 400, body });
+    try {
+      const file = tmpFile("q.jsonl", `${runLine("17")}\n`);
+      const r = await runCli([file], srv.url);
+      assert.equal(r.code, 1, body);
+      assert.match(r.stdout, /^line 1: refused — HTTP 400 — the endpoint rejected the payload — nope$/m);
+      rm(file);
+    } finally {
+      await srv.close();
+    }
+  }
+});

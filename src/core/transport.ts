@@ -87,6 +87,47 @@ export function refusalReasons(bodyText: string): string[] | null {
 }
 
 /**
+ * The refusal body's machine-readable `reason` code (`reason: "repository_required"`),
+ * flattened to one line — or `null`. Same degrade-never-throw guard as
+ * `refusalReasons`: the body must parse as a JSON **object** and `reason` must
+ * be a non-empty string; an unparseable body, a scalar, an array, a missing or
+ * non-string `reason` all answer `null`, which leaves the old behaviour in
+ * force. Callers hand in the body string they already read (one `res.text()`).
+ */
+export function refusalReason(bodyText: string): string | null {
+  let body: unknown;
+  try {
+    body = JSON.parse(bodyText);
+  } catch {
+    return null;
+  }
+  if (body === null || typeof body !== "object" || Array.isArray(body)) return null;
+  const reason = (body as Record<string, unknown>).reason;
+  if (typeof reason !== "string") return null;
+  const flat = oneLine(reason);
+  return flat === "" ? null : flat;
+}
+
+/**
+ * The one `reason` code that turns a 400 from a verdict on the payload into a
+ * setup refusal: an agent key covering several repositories, with none named.
+ */
+export const REPOSITORY_REQUIRED_REASON = "repository_required";
+
+/** The 400 advice for `REPOSITORY_REQUIRED_REASON` — the payload was never judged. */
+export const REPOSITORY_REQUIRED_ADVICE =
+  "this agent key reaches several repositories — set SPECGUARD_REPOSITORY_ID to one of them";
+
+/**
+ * `true` when this failure is the platform's "name a repository" setup refusal
+ * (HTTP 400 with `reason: "repository_required"`) rather than a verdict on the
+ * payload. Shared by `describeHttpFailure` and both CLIs so the test cannot drift.
+ */
+export function isRepositoryRequired(status: number, reason: string | null | undefined): boolean {
+  return status === 400 && reason === REPOSITORY_REQUIRED_REASON;
+}
+
+/**
  * What an HTTP status MEANS to the person reading the line — ported verbatim
  * from the Ruby transport's `ADVICE` (`lib/specguard/client/transport.rb`),
  * entries and values included. A status with no entry (500, and every other
@@ -190,15 +231,26 @@ export function coverageUrl(env: Pick<RunnerEnv, "endpoint" | "repositoryId">): 
  * `reasons` is passed in rather than re-derived from `detail`: `detail` is
  * already flattened and capped at 300 chars, and a truncated JSON body no
  * longer parses.
+ *
+ * `reason` (optional, default null) is the body's machine-readable code
+ * (`refusalReason`). A 400 carrying `repository_required` is a SETUP refusal,
+ * not a verdict on the payload, so it takes the `SPECGUARD_REPOSITORY_ID`
+ * advice instead of `ADVICE[400]`; the platform's own sentence (which lists
+ * the repository names) stays as the detail clause. Every other reason, and
+ * null, composes exactly as before.
  */
 export function describeHttpFailure(
   status: number,
   detail: string,
   reasons: string[] | null,
   repositoryIdSent = false,
+  reason: string | null = null,
 ): string {
-  const advice =
-    status === 404 && repositoryIdSent ? REPOSITORY_404_ADVICE : ADVICE[status];
+  const advice = isRepositoryRequired(status, reason)
+    ? REPOSITORY_REQUIRED_ADVICE
+    : status === 404 && repositoryIdSent
+      ? REPOSITORY_404_ADVICE
+      : ADVICE[status];
   let detailClause = detail;
   if (advice !== undefined) {
     if (reasons === null) detailClause = "";
@@ -275,15 +327,17 @@ export async function deliver(
     if (!res.ok) {
       let detail = "";
       let reasons: string[] | null = null;
+      let reason: string | null = null;
       try {
         const body = await res.text();
         detail = oneLine(body);
         reasons = refusalReasons(body);
+        reason = refusalReason(body);
       } catch {
         detail = "";
       }
       return fallBackToQueue(
-        `SpecGuard: could not deliver test telemetry (${describeHttpFailure(res.status, detail, reasons, env.repositoryId != null)})`,
+        `SpecGuard: could not deliver test telemetry (${describeHttpFailure(res.status, detail, reasons, env.repositoryId != null, reason)})`,
         append,
         warn,
         env,
@@ -413,9 +467,11 @@ export type RawDeliveryResult =
    * `reasons` is the refusal body's per-spec `details` array (or the
    * `message` fallback), whole and uncapped — the structured half of what
    * the truncated `detail` line flattens; `null` when the body said nothing
-   * readable. Beside `detail`, never instead of it.
+   * readable. Beside `detail`, never instead of it. `reason` is the body's
+   * machine-readable `reason` code (e.g. `"repository_required"`), `null` when
+   * the body carried none.
    */
-  | { outcome: "http-error"; status: number; detail: string; reasons: string[] | null }
+  | { outcome: "http-error"; status: number; detail: string; reasons: string[] | null; reason: string | null }
   /** The request never got an answer — refused connection, DNS, timeout. */
   | { outcome: "network-error"; detail: string };
 
@@ -512,14 +568,16 @@ async function postRaw(
     // outranks the decoration.
     let detail = "";
     let reasons: string[] | null = null;
+    let reason: string | null = null;
     try {
       const body = await res.text();
       detail = oneLine(body);
       reasons = refusalReasons(body);
+      reason = refusalReason(body);
     } catch {
       detail = "";
     }
-    return { outcome: "http-error", status: res.status, detail, reasons };
+    return { outcome: "http-error", status: res.status, detail, reasons, reason };
   } catch (err) {
     return { outcome: "network-error", detail: errorMessage(err) };
   }

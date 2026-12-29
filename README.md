@@ -418,7 +418,7 @@ Only the lines answered `202` **in this invocation** are removed — there is no
 guessed at, which is the same line the rest of this command draws. Everything else stays
 **byte for byte, in the file's order**:
 
-- **refused** lines — a `400` is refused every time it is offered, and the payload still needs fixing;
+- **refused** lines — a `400` is refused every time it is offered, and the payload still needs fixing (a `400` with `reason: "repository_required"` is the exception: see the exit-code table);
 - **undelivered** lines — the endpoint never stored them, so they were never accepted;
 - **unparseable** lines — never a run, so never accepted;
 - **blank** lines — never anything;
@@ -469,7 +469,7 @@ told not to has made the product decision for you.
 ### Machine-readable output — `--json`
 
 
-An HTTP `400` is the one **permanent** verdict in the exit-code table below: a refused line is refused
+An HTTP `400` is the one **permanent** verdict in the exit-code table below (bar one: a `400` with `reason: "repository_required"` is a setup refusal, not a verdict — see the table): a refused line is refused
 every time it is offered, so the only way to land the run is to learn which specs SpecGuard objected to
 and fix the payload. It names **every** one of them — one error per offending spec — and the human line
 has room for only a fragment of that: the refusal body flattened to one line and hard-truncated at 300
@@ -569,8 +569,8 @@ Four things worth knowing:
 | Code | Meaning |
 | --- | --- |
 | `0` | every line was accepted — including the vacuous empty file (a loud stderr warning, not a code) |
-| `1` | at least one line was **refused by the endpoint** — it read the payload and said no (HTTP `400`, the one response the platform forms an opinion about a payload in) |
-| `2` | this tool could not do its job — bad flags, no endpoint or API key, an unreadable file, an unparseable line, a delivery that never reached the endpoint, or one the endpoint answered without ever reading it (`401`, `404`, `429`, `5xx`: nothing was stored, so none of them is a verdict about your run) |
+| `1` | at least one line was **refused by the endpoint** — it read the payload and said no (HTTP `400`, the one response the platform forms an opinion about a payload in — except a `400` with `reason: "repository_required"`, the one `400` that is not a payload verdict: see `2`) |
+| `2` | this tool could not do its job — bad flags, no endpoint or API key, an unreadable file, an unparseable line, a delivery that never reached the endpoint, or one the endpoint answered without ever reading it (`401`, `404`, `429`, `5xx`: nothing was stored, so none of them is a verdict about your run). That includes a `400` with `reason: "repository_required"` — an agent key that reaches several repositories with none named; the line reads `undelivered` and tells you to set `SPECGUARD_REPOSITORY_ID` (the `--json` row carries `status: "undelivered"`, `code: 400`) |
 
 `2` dominates `1`: a file where line 3 was refused and line 7 never arrived exits `2`, because the second
 fact is the one that leaves work undone — both are printed either way; the exit code chooses what to
@@ -608,8 +608,8 @@ answers 404 when it finds none. It reads the same `SPECGUARD_ENDPOINT`, `SPECGUA
 | Code | Meaning |
 |---|---|
 | `0` | the platform accepted the report (HTTP 202) |
-| `1` | the platform refused the report's content (HTTP 400); its reasons are printed |
-| `2` | this tool could not do its job: bad usage, no endpoint, API key or commit, a file that is unreadable or not an Istanbul coverage map, or a delivery that got no verdict on the content (401, 404, 429, 5xx, no connection) |
+| `1` | the platform refused the report's content (HTTP 400); its reasons are printed. A `400` with `reason: "repository_required"` is the one `400` that is not a payload verdict — it is a `2` |
+| `2` | this tool could not do its job: bad usage, no endpoint, API key or commit, a file that is unreadable or not an Istanbul coverage map, or a delivery that got no verdict on the content (401, 404, 429, 5xx, no connection, or a `400` `repository_required` telling you to set `SPECGUARD_REPOSITORY_ID`) |
 
 ---
 
